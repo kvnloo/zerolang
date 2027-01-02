@@ -33,6 +33,7 @@ import {
   ELF_DEFAULT_STACK,
   isArm64EmuBackend,
   isElfCoverageBackendAvailable,
+  LIMIT_CEILING,
   MAX_DEBUG_SLOTS,
   runElf,
   runGuest,
@@ -55,6 +56,7 @@ import { parseHexInput } from "../verify/parse-hex.ts";
 import {
   hexToBytes,
   leafResultMatchesExpected,
+  limitsFor,
   parseExpectedLeafInt,
   parseSuite,
   type ExpectedLeafInt,
@@ -238,6 +240,8 @@ export type LeafCaseSpec = {
   stdin: Uint8Array;
   expected: ExpectedLeafInt | null;
   expectedText: string | null;
+  /** The limits of a `--cases` entry, or null to run under the command line's. */
+  limits: GuestLimits | null;
 };
 
 export type Options = {
@@ -541,6 +545,7 @@ function parseCaseSpec(spec: string, idx: number): { ok: true; item: LeafCaseSpe
       stdin,
       expected,
       expectedText: expPart,
+      limits: null,
     },
   };
 }
@@ -589,6 +594,10 @@ export function parseArgs(args: readonly string[]): OptionsReply {
   let hexFileWordOrder: "bytes" | "le32" = "bytes";
   let stdinFlagGiven = false;
   let casesFilePath: string | null = null;
+  /* What a --cases entry may ask for: the host ceiling, or the flag when one is given. */
+  let caseWallCap: number = LIMIT_CEILING.timeoutMs;
+  let caseRssCap: number = LIMIT_CEILING.rssBytes;
+  let cpuFlagGiven = false;
   for (let i = 1; i < args.length; i++) {
     const flag: string = args[i] as string;
     if (flag === "--json") continue;
@@ -697,10 +706,13 @@ export function parseArgs(args: readonly string[]): OptionsReply {
       stdinFlagGiven = true;
     } else if (flag === "--timeout-ms") {
       options.limits.timeoutMs = Number(value);
+      caseWallCap = options.limits.timeoutMs;
     } else if (flag === "--cpu-ms") {
       options.limits.cpuMs = Number(value);
+      cpuFlagGiven = true;
     } else if (flag === "--rss-bytes") {
       options.limits.rssBytes = Number(value);
+      caseRssCap = options.limits.rssBytes;
     } else if (flag === "--max-virtual-bytes") {
       const count: number | null = readByteLimit(value, MAX_VIRTUAL_BYTES);
       if (count === null) {
@@ -856,12 +868,20 @@ export function parseArgs(args: readonly string[]): OptionsReply {
       if (exp === null) {
         return { options: null, error: "usage", detail: "case " + tc.name + " stdout must be a 64-bit decimal integer" };
       }
+      const limits: GuestLimits = { ...options.limits };
+      const asked: GuestLimits = limitsFor(tc);
+      if (typeof tc.limits?.wall_ms === "number") {
+        limits.timeoutMs = Math.min(asked.timeoutMs, caseWallCap);
+        if (!cpuFlagGiven) limits.cpuMs = asked.cpuMs;
+      }
+      if (typeof tc.limits?.rss_bytes === "number") limits.rssBytes = Math.min(asked.rssBytes, caseRssCap);
       options.cases.push({
         name: tc.name,
         stdinHex: tc.stdin_hex,
         stdin: Uint8Array.from(stdinArr),
         expected: exp,
         expectedText: tc.stdout.trim(),
+        limits,
       });
     }
   }
@@ -1019,7 +1039,7 @@ function runLeafBatch(options: Options, code: Uint8Array): number {
     const reply = runGuest({
       code,
       stdin: c.stdin,
-      limits: options.limits,
+      limits: c.limits ?? options.limits,
       trace: false,
       maxSteps: options.maxSteps,
       unverified: options.unverified,

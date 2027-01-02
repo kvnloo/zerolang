@@ -1313,7 +1313,9 @@ refused as `cov-empty-target`.
   - `run-leaf` also accepts `--file <leaf.hex>` (parsing `.hex` source including offsets,
     comments, and AArch64 `; word-order: le32`, and defaulting `--source` to `<leaf.hex>`) and
     batch cases via repeatable `--case <stdin_hex>[=<expected_int>]` or `--cases <json-file>`
-    (up to 64 cases, with 64-bit signed/unsigned decimal expected values). With `--compact`, batch
+    (up to 64 cases, with 64-bit signed/unsigned decimal expected values). A `--cases` entry's
+    `limits` apply to that case and cannot exceed `--timeout-ms` or `--rss-bytes` when given.
+    With `--compact`, batch
     runs emit `{ ok: true, verified, cases, passed }` when all cases have passing expectations
     (or include `results` when expectations are omitted), and `{ ok: false, verified, cases, passed, failed }`
     (up to 10 failures) on failure/mismatch. Combining `--case`/`--cases` with `--stdin`,
